@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "omarchy-col-switcher",
+  "name": "Omarchy-Col-Switcher",
+  "version": "1.0.0",
+  "author": "zm",
+  "description": "Bottom app indicator for focusing and launching windows across workspaces.",
+  "kinds": ["service"],
+  "entryPoints": { "service": "Service.qml" }
+}
