@@ -9,6 +9,11 @@ Item {
   id: root
   property var shell: null
   property bool barGrayActive: false
+  // Desktop-entry and icon resolution can touch the filesystem. These values are
+  // stable for the lifetime of the shell, so keep them out of the hot refresh
+  // path (which runs for every affected screen).
+  property var appMetadataCache: ({})
+  property var iconDominantColorCache: ({})
   readonly property string focusedWindowAddress: {
     var active = ToplevelManager.activeToplevel
     if (!active) return ""
@@ -28,6 +33,29 @@ Item {
     var contrastingStep = 3
     var index = (baseIndex + Number(groupIndex) * contrastingStep) % workspaceGroupColors.length
     return workspaceGroupColors[index]
+  }
+
+  function metadataForApp(appId) {
+    var cached = appMetadataCache[appId]
+    if (cached) return cached
+
+    var entry = DesktopEntries.heuristicLookup(appId)
+    var iconName = entry && entry.icon ? entry.icon : appId
+    cached = { icon: Quickshell.iconPath(iconName, true) }
+    appMetadataCache[appId] = cached
+    return cached
+  }
+
+  function dominantColorForIcon(icon) {
+    return iconDominantColorCache[icon] || "#9aa0a6"
+  }
+
+  function hasDominantColorForIcon(icon) {
+    return iconDominantColorCache[icon] !== undefined
+  }
+
+  function cacheDominantColor(icon, color) {
+    iconDominantColorCache[icon] = color
   }
 
   function runningAppsForScreen(screen) {
@@ -50,8 +78,7 @@ Item {
         group = {
           id: workspaceId,
           name: workspace ? String(workspace.name || workspace.id) : "Other",
-          apps: [],
-          appById: ({})
+          apps: []
         }
         groupsByWorkspace[workspaceKey] = group
         groups.push(group)
@@ -62,28 +89,21 @@ Item {
       var floatingValue = ipc ? ipc.floating : window.floating
       var isFloating = floatingValue === true || floatingValue === 1
         || floatingValue === "1" || floatingValue === "true"
-      if (group.appById[appId]) {
-        var duplicate = group.appById[appId]
-        if (isFloating) duplicate.floating = true
-        var duplicateAddress = String(window.address || "")
-        if (duplicateAddress && duplicate.windowAddresses.indexOf(duplicateAddress) < 0)
-          duplicate.windowAddresses.push(duplicateAddress)
-        continue
-      }
-      var entry = DesktopEntries.heuristicLookup(appId)
-      var iconName = entry && entry.icon ? entry.icon : appId
+      var metadata = root.metadataForApp(appId)
       var at = window.lastIpcObject && window.lastIpcObject.at ? window.lastIpcObject.at : [0, 0]
       var app = {
-        key: appId,
+        key: String(window.address || ""),
+        appId: appId,
         workspaceId: workspaceId,
-        windowAddresses: [String(window.address || "")],
         floating: isFloating,
-        icon: Quickshell.iconPath(iconName, true),
+        icon: metadata.icon,
         title: String(wayland.title || appId),
-        screenX: Number(at[0]) || 0
+        screenX: Number(at[0]),
+        screenY: Number(at[1]),
+        hasPosition: !!(window.lastIpcObject && window.lastIpcObject.at
+          && window.lastIpcObject.at.length >= 2)
       }
       group.apps.push(app)
-      group.appById[appId] = app
     }
 
     groups.sort(function(a, b) {
@@ -97,8 +117,10 @@ Item {
     for (var g = 0; g < groups.length; g++) {
       var current = groups[g]
       current.apps.sort(function(a, b) {
-        if (a.floating !== b.floating) return a.floating ? -1 : 1
-        return a.screenX - b.screenX
+        if (a.hasPosition !== b.hasPosition) return a.hasPosition ? -1 : 1
+        if (a.hasPosition && a.screenX !== b.screenX) return a.screenX - b.screenX
+        if (a.hasPosition && a.screenY !== b.screenY) return a.screenY - b.screenY
+        return a.key < b.key ? -1 : (a.key > b.key ? 1 : 0)
       })
       if (g > 0) result.push({ workspaceGap: true })
       var groupColor = root.workspaceGroupColor(current.id, g)
@@ -113,13 +135,12 @@ Item {
     return result
   }
 
-  function focusApp(appId, workspaceId) {
+  function focusApp(windowAddress) {
     var windows = Hyprland.toplevels.values
     for (var i = 0; i < windows.length; i++) {
       var toplevel = windows[i]
       var wayland = toplevel.wayland
-      if (wayland && !wayland.parent && String(wayland.appId || "") === appId
-          && Number(toplevel.workspace ? toplevel.workspace.id : -1) === Number(workspaceId)) {
+      if (wayland && !wayland.parent && String(toplevel.address || "") === String(windowAddress)) {
         var workspace = toplevel.workspace
         if (workspace && !workspace.active) workspace.activate()
         wayland.activate()
@@ -138,13 +159,17 @@ Item {
       entry.execute()
   }
 
-  function closeAppWindow(appId, workspaceId) {
+  function openApps() {
+    if (barGrayActive) return
+    Quickshell.execDetached(["omarchy-shell", "omarchy-qmenu", "openApps"])
+  }
+
+  function closeAppWindow(windowAddress) {
     var windows = Hyprland.toplevels.values
     for (var i = 0; i < windows.length; i++) {
       var toplevel = windows[i]
       var wayland = toplevel.wayland
-      if (wayland && !wayland.parent && String(wayland.appId || "") === String(appId)
-          && Number(toplevel.workspace ? toplevel.workspace.id : -1) === Number(workspaceId)) {
+      if (wayland && !wayland.parent && String(toplevel.address || "") === String(windowAddress)) {
         wayland.close()
         return
       }

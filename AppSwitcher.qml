@@ -19,23 +19,32 @@ Item {
       required property var modelData
 
       property var appEntries: []
+      property string appEntriesSignature: ""
+
+      function indicatorWidth() {
+        var width = 30 // The always-present app-grid launcher.
+        for (var i = 0; i < appEntries.length; i++)
+          width += appEntries[i].workspaceGap ? Style.space(10) : 30
+        return width + appEntries.length * 6
+      }
 
       function refreshAppEntries() {
         if (root.service.barGrayActive) {
-          appEntries = []
+          if (appEntries.length > 0) appEntries = []
+          appEntriesSignature = ""
           return
         }
-        appEntries = root.service.runningAppsForScreen(modelData)
+        var entries = root.service.runningAppsForScreen(modelData)
+        // Avoid replacing the array when an event did not change this screen.
+        // Replacing it destroys and recreates every delegate (and its popups,
+        // effects, and image), which is particularly noticeable with many apps.
+        var signature = JSON.stringify(entries)
+        if (signature === appEntriesSignature) return
+        appEntriesSignature = signature
+        appEntries = entries
       }
 
       Component.onCompleted: refreshAppEntries()
-
-      Timer {
-        interval: 350
-        repeat: false
-        running: !root.service.barGrayActive
-        onTriggered: screenScope.refreshAppEntries()
-      }
 
       Timer {
         id: appEntriesRefresh
@@ -67,7 +76,8 @@ Item {
       PanelWindow {
         id: appEdgeIndicator
         screen: screenScope.modelData
-        visible: !root.service.barGrayActive && screenScope.appEntries.length > 0
+        // Keep the launcher available even when this screen has no open apps.
+        visible: !root.service.barGrayActive
         color: "transparent"
         implicitWidth: screenScope.modelData.width
         implicitHeight: 40
@@ -84,8 +94,9 @@ Item {
 
         Item {
           id: appEdgeHotArea
-          anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-          height: 1
+          width: screenScope.indicatorWidth() + 72
+          anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom }
+          height: 2
           HoverHandler {
             id: appEdgeHover
           }
@@ -100,16 +111,69 @@ Item {
             Row {
               id: appIndicatorRow
               spacing: 6
+
+              Item {
+                id: appGridButton
+                width: 30
+                height: 38
+                property bool hovered: appGridHover.hovered
+
+                Rectangle {
+                  anchors.horizontalCenter: parent.horizontalCenter
+                  anchors.bottom: parent.bottom
+                  anchors.bottomMargin: 8
+                  width: appGridButton.hovered ? 30 : 18
+                  height: appGridButton.hovered ? 30 : 3
+                  radius: appGridButton.hovered ? 6 : 1.5
+                  color: appGridButton.hovered ? "#101114" : Commons.Color.accent
+                  opacity: 0.95
+                  Behavior on width { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+                  Behavior on height { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+                  Behavior on radius { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+                }
+
+                Grid {
+                  anchors.horizontalCenter: parent.horizontalCenter
+                  anchors.bottom: parent.bottom
+                  anchors.bottomMargin: 11
+                  columns: 3
+                  spacing: 2
+                  opacity: appGridButton.hovered ? 1 : 0
+                  Behavior on opacity { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+
+                  Repeater {
+                    model: 9
+                    delegate: Rectangle {
+                      width: 5
+                      height: 5
+                      radius: 2
+                      color: Commons.Color.bar.text
+                    }
+                  }
+                }
+
+                HoverHandler {
+                  id: appGridHover
+                  cursorShape: Qt.PointingHandCursor
+                }
+
+                TapHandler {
+                  acceptedButtons: Qt.LeftButton
+                  onTapped: root.service.openApps()
+                }
+
+              }
+
           Repeater {
             id: appRepeater
             model: screenScope.appEntries
             delegate: Item {
               id: appMark
               required property var modelData
-              property color dominantColor: "#9aa0a6"
+              property color dominantColor: root.service.dominantColorForIcon(appMark.modelData.icon)
               readonly property bool workspaceGap: !!appMark.modelData.workspaceGap
               readonly property bool focused: !workspaceGap
-                && appMark.modelData.windowAddresses.indexOf(root.service.focusedWindowAddress) >= 0
+                && appMark.modelData.key === root.service.focusedWindowAddress
               property bool appHovered: false
               property bool menuOpen: false
               property bool expanded: !workspaceGap && (appHovered || (focused && appEdgeHover.hovered))
@@ -121,8 +185,9 @@ Item {
                 z: 1
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
-                width: 20
-                height: 20
+                anchors.bottomMargin: 5
+                width: 28
+                height: 28
                 source: appMark.modelData.icon
                 sourceSize: Qt.size(64, 64)
                 fillMode: Image.PreserveAspectFit
@@ -131,7 +196,13 @@ Item {
                 opacity: appMark.expanded ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
                 visible: !appMark.workspaceGap
-                onStatusChanged: if (status === Image.Ready) colorSampler.requestPaint()
+                onStatusChanged: {
+                  if (status !== Image.Ready) return
+                  if (root.service.hasDominantColorForIcon(appMark.modelData.icon))
+                    appMark.dominantColor = root.service.dominantColorForIcon(appMark.modelData.icon)
+                  else
+                    colorSampler.requestPaint()
+                }
               }
 
               Canvas {
@@ -150,7 +221,11 @@ Item {
                     if (pixels[i + 3] < 48) continue
                     r += pixels[i]; g += pixels[i + 1]; b += pixels[i + 2]; count++
                   }
-                  if (count) appMark.dominantColor = Qt.rgba(r / count / 255, g / count / 255, b / count / 255, 1)
+                  if (count) {
+                    var color = Qt.rgba(r / count / 255, g / count / 255, b / count / 255, 1)
+                    root.service.cacheDominantColor(appMark.modelData.icon, color)
+                    appMark.dominantColor = color
+                  }
                 }
               }
 
@@ -169,12 +244,12 @@ Item {
                 z: 0
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
-                anchors.bottomMargin: 3
-                width: appMark.expanded ? 22 : 18
-                height: appMark.expanded ? 22 : 3
-                radius: appMark.expanded ? 4 : 1.5
+                anchors.bottomMargin: 8
+                width: appMark.expanded ? 30 : 18
+                height: appMark.expanded ? 30 : 3
+                radius: appMark.expanded ? 6 : 1.5
                 visible: !appMark.workspaceGap
-                color: appMark.dominantColor
+                color: appMark.expanded ? "#101114" : appMark.dominantColor
                 opacity: 0.95
                 layer.enabled: true
                 Behavior on width { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
@@ -183,8 +258,8 @@ Item {
                 layer.effect: MultiEffect {
                   shadowEnabled: true
                   shadowColor: Commons.Color.accent
-                  shadowBlur: appMark.expanded ? 1.0 : 2.5
-                  shadowOpacity: appMark.focused ? (appMark.expanded ? 0.9 : 1.0) : 0
+                  shadowBlur: appMark.focused ? 4.0 : (appMark.expanded ? 1.0 : 2.5)
+                  shadowOpacity: appMark.focused ? 1.0 : 0
                   Behavior on shadowOpacity { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
                   shadowHorizontalOffset: 0
                   shadowVerticalOffset: 0
@@ -284,7 +359,7 @@ Item {
                       text: "Focus"
                       foreground: Commons.Color.popups.text
                       onClicked: {
-                        root.service.focusApp(appMark.modelData.key, appMark.modelData.workspaceId)
+                        root.service.focusApp(appMark.modelData.key)
                         appMark.menuOpen = false
                       }
                     }
@@ -295,7 +370,7 @@ Item {
                       text: "Close window"
                       foreground: Commons.Color.popups.text
                       onClicked: {
-                        root.service.closeAppWindow(appMark.modelData.key, appMark.modelData.workspaceId)
+                        root.service.closeAppWindow(appMark.modelData.key)
                         appMark.menuOpen = false
                       }
                     }
@@ -317,10 +392,10 @@ Item {
                     appMark.menuOpen = true
                     return
                   }
-                  root.service.focusApp(appMark.modelData.key, appMark.modelData.workspaceId)
+                  root.service.focusApp(appMark.modelData.key)
                 }
                 onDoubleTapped: function(eventPoint, button) {
-                  if (button === Qt.LeftButton) root.service.launchApp(appMark.modelData.key)
+                  if (button === Qt.LeftButton) root.service.launchApp(appMark.modelData.appId)
                 }
               }
             }
