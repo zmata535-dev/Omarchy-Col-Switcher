@@ -20,7 +20,9 @@ appearance.
 The launcher button uses this order:
 
 1. `omarchy-shell zm.recent-app-menu openApps` opens the standalone
-   **RecentAppMenu** service. Install and enable the `zm.recent-app-menu` plugin
+   **[RecentAppMenu](https://github.com/zmata535-dev/omarchy-recentapps/tree/main/RecentAppMenu)**
+   service. Install and enable the `zm.recent-app-menu` plugin from the
+   [omarchy-recentapps repository](https://github.com/zmata535-dev/omarchy-recentapps)
    to use its recent-first app grid.
 2. If that IPC call fails, `omarchy-shell omarchy.dock apps` toggles Omarchy's
    built-in Dock app grid. Enable the `omarchy.dock` plugin for this fallback.
