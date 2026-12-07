@@ -20,6 +20,21 @@ Item {
 
       property var appEntries: []
       property string appEntriesSignature: ""
+      property var windowTitles: ({})
+      property string windowTitlesSignature: ""
+      property bool indicatorRevealed: false
+      property bool edgeHovered: false
+      property bool indicatorHovered: false
+      property bool popupMenuOpen: false
+
+      function updateIndicatorReveal() {
+        if (edgeHovered || indicatorHovered || popupMenuOpen) {
+          indicatorHide.stop()
+          indicatorRevealed = true
+        } else {
+          indicatorHide.restart()
+        }
+      }
 
       function indicatorWidth() {
         var width = 30 // The always-present app-grid launcher.
@@ -32,13 +47,41 @@ Item {
         if (root.service.barGrayActive) {
           if (appEntries.length > 0) appEntries = []
           appEntriesSignature = ""
+          if (windowTitlesSignature !== "") {
+            windowTitles = ({})
+            windowTitlesSignature = ""
+          }
           return
         }
         var entries = root.service.runningAppsForScreen(modelData)
+        var titles = ({})
+        var titleEntries = []
+        var signatureEntries = []
+        for (var i = 0; i < entries.length; i++) {
+          var entry = entries[i]
+          if (!entry.workspaceGap) {
+            var key = String(entry.key)
+            var title = String(entry.title || entry.name || key)
+            titles[key] = title
+            titleEntries.push([key, title])
+            signatureEntries.push([
+              key, entry.appId, entry.name, entry.icon,
+              entry.workspaceGroupStart, entry.workspaceGroupWidth, entry.workspaceGroupColor
+            ])
+          } else {
+            signatureEntries.push(["workspace-gap"])
+          }
+        }
+        var titlesSignature = JSON.stringify(titleEntries)
+        if (titlesSignature !== windowTitlesSignature) {
+          windowTitles = titles
+          windowTitlesSignature = titlesSignature
+        }
+        // Compare only fields used by delegates; window titles update separately.
         // Avoid replacing the array when an event did not change this screen.
         // Replacing it destroys and recreates every delegate (and its popups,
         // effects, and image), which is particularly noticeable with many apps.
-        var signature = JSON.stringify(entries)
+        var signature = JSON.stringify(signatureEntries)
         if (signature === appEntriesSignature) return
         appEntriesSignature = signature
         appEntries = entries
@@ -52,6 +95,16 @@ Item {
         repeat: false
         running: !root.service.barGrayActive
         onTriggered: screenScope.refreshAppEntries()
+      }
+
+      Timer {
+        id: indicatorHide
+        interval: 700
+        repeat: false
+        onTriggered: {
+          if (!screenScope.edgeHovered && !screenScope.indicatorHovered && !screenScope.popupMenuOpen)
+            screenScope.indicatorRevealed = false
+        }
       }
 
       Connections {
@@ -80,7 +133,10 @@ Item {
         visible: !root.service.barGrayActive
         color: "transparent"
         implicitWidth: screenScope.modelData.width
-        implicitHeight: 40
+        implicitHeight: screenScope.indicatorRevealed ? 56 : 40
+        Behavior on implicitHeight {
+          NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic }
+        }
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.aboveWindows: true
@@ -96,36 +152,50 @@ Item {
           id: appEdgeHotArea
           width: screenScope.indicatorWidth() + 72
           anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom }
-          height: 2
+          height: 5
           HoverHandler {
             id: appEdgeHover
+            onHoveredChanged: {
+              screenScope.edgeHovered = hovered
+              screenScope.updateIndicatorReveal()
+            }
           }
         }
 
         Loader {
           id: appIndicatorLoader
-          active: !root.service.barGrayActive
+          active: !root.service.barGrayActive && screenScope.indicatorRevealed
           anchors.horizontalCenter: parent.horizontalCenter
           anchors.bottom: parent.bottom
+          anchors.bottomMargin: screenScope.indicatorRevealed ? 0 : -34
+          Behavior on anchors.bottomMargin {
+            NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic }
+          }
           sourceComponent: Component {
             Row {
               id: appIndicatorRow
               spacing: 6
 
+              HoverHandler {
+                id: appIndicatorHover
+                onHoveredChanged: {
+                  screenScope.indicatorHovered = hovered
+                  screenScope.updateIndicatorReveal()
+                }
+              }
+
               Item {
-                id: appGridButton
                 width: 30
                 height: 38
-                property bool hovered: appGridHover.hovered
 
                 Rectangle {
                   anchors.horizontalCenter: parent.horizontalCenter
                   anchors.bottom: parent.bottom
                   anchors.bottomMargin: 8
-                  width: appGridButton.hovered ? 30 : 18
-                  height: appGridButton.hovered ? 30 : 3
-                  radius: appGridButton.hovered ? 6 : 1.5
-                  color: appGridButton.hovered ? "#101114" : Commons.Color.accent
+                  width: appGridHover.hovered ? 30 : 18
+                  height: appGridHover.hovered ? 30 : 3
+                  radius: appGridHover.hovered ? 6 : 1.5
+                  color: appGridHover.hovered ? "#101114" : Commons.Color.accent
                   opacity: 0.95
                   Behavior on width { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
                   Behavior on height { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
@@ -135,10 +205,10 @@ Item {
                 Grid {
                   anchors.horizontalCenter: parent.horizontalCenter
                   anchors.bottom: parent.bottom
-                  anchors.bottomMargin: 11
+                  anchors.bottomMargin: 14
                   columns: 3
                   spacing: 2
-                  opacity: appGridButton.hovered ? 1 : 0
+                  opacity: appGridHover.hovered ? 1 : 0
                   Behavior on opacity { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
 
                   Repeater {
@@ -165,7 +235,6 @@ Item {
               }
 
           Repeater {
-            id: appRepeater
             model: screenScope.appEntries
             delegate: Item {
               id: appMark
@@ -174,11 +243,22 @@ Item {
               readonly property bool workspaceGap: !!appMark.modelData.workspaceGap
               readonly property bool focused: !workspaceGap
                 && appMark.modelData.key === root.service.focusedWindowAddress
-              property bool appHovered: false
               property bool menuOpen: false
-              property bool expanded: !workspaceGap && (appHovered || (focused && appEdgeHover.hovered))
+              property bool expanded: !workspaceGap && appMarkHover.hovered
               width: workspaceGap ? Style.space(10) : 30
               height: 38
+
+              onMenuOpenChanged: {
+                screenScope.popupMenuOpen = menuOpen
+                screenScope.updateIndicatorReveal()
+              }
+
+              Component.onDestruction: {
+                if (menuOpen) {
+                  screenScope.popupMenuOpen = false
+                  screenScope.updateIndicatorReveal()
+                }
+              }
 
               Image {
                 id: appIcon
@@ -240,16 +320,16 @@ Item {
               }
 
               Rectangle {
-                id: appStrip
                 z: 0
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 8
-                width: appMark.expanded ? 30 : 18
-                height: appMark.expanded ? 30 : 3
-                radius: appMark.expanded ? 6 : 1.5
+                width: appMark.expanded ? 30 : (appMark.focused ? 24 : 18)
+                height: appMark.expanded ? 30 : (appMark.focused ? 4 : 3)
+                radius: appMark.expanded ? 6 : (appMark.focused ? 2 : 1.5)
                 visible: !appMark.workspaceGap
-                color: appMark.expanded ? "#101114" : appMark.dominantColor
+                color: appMark.expanded ? "#101114"
+                  : (appMark.focused ? "#ffffff" : appMark.dominantColor)
                 opacity: 0.95
                 layer.enabled: true
                 Behavior on width { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
@@ -267,14 +347,14 @@ Item {
               }
 
               HoverHandler {
+                id: appMarkHover
                 cursorShape: Qt.PointingHandCursor
                 enabled: !appMark.workspaceGap
-                onHoveredChanged: appMark.appHovered = hovered
               }
 
               PopupWindow {
                 id: appTooltipWindow
-                visible: !appMark.workspaceGap && appMark.appHovered
+                visible: !appMark.workspaceGap && appMarkHover.hovered
                 color: "transparent"
                 implicitWidth: appTooltipBubble.implicitWidth
                 implicitHeight: appTooltipBubble.implicitHeight
@@ -289,7 +369,7 @@ Item {
                   onAnchoring: {
                     var point = appEdgeIndicator.contentItem.mapFromItem(appMark, 0, 0)
                     appTooltipAnchor.rect.x = Math.round(point.x + appMark.width / 2 - appTooltipWindow.implicitWidth / 2)
-                    appTooltipAnchor.rect.y = Math.round(point.y - appTooltipWindow.implicitHeight - Style.space(8) + Style.space(17))
+                    appTooltipAnchor.rect.y = Math.round(point.y - appTooltipWindow.implicitHeight - Style.space(8))
                   }
                 }
 
@@ -307,7 +387,8 @@ Item {
                     id: appTooltipText
                     anchors.centerIn: parent
                     textFormat: Text.PlainText
-                    text: appMark.modelData.title || appMark.modelData.key
+                    text: screenScope.windowTitles[String(appMark.modelData.key)]
+                      || appMark.modelData.name || appMark.modelData.title || appMark.modelData.key
                     color: Commons.Color.tooltip.text
                     font.family: Style.font.family
                     font.pixelSize: Style.font.bodySmall
@@ -318,8 +399,6 @@ Item {
               PopupWindow {
                 id: appContextMenu
                 visible: appMark.menuOpen
-                onVisibleChanged: {
-                }
                 color: "transparent"
                 implicitWidth: appContextCard.implicitWidth
                 implicitHeight: appContextCard.implicitHeight
@@ -342,7 +421,7 @@ Item {
                   id: appContextCard
                   anchors.fill: parent
                   implicitWidth: Style.space(132)
-                  implicitHeight: Style.space(76)
+                  implicitHeight: Style.space(110)
                   padding: Style.space(6)
                   radius: Style.cornerRadius
                   color: Commons.Color.popups.background
@@ -360,6 +439,17 @@ Item {
                       foreground: Commons.Color.popups.text
                       onClicked: {
                         root.service.focusApp(appMark.modelData.key)
+                        appMark.menuOpen = false
+                      }
+                    }
+
+                    Ui.Button {
+                      width: parent.width
+                      height: Style.space(30)
+                      text: "Move to next workspace"
+                      foreground: Commons.Color.popups.text
+                      onClicked: {
+                        root.service.moveAppToNextWorkspace(appMark.modelData.key)
                         appMark.menuOpen = false
                       }
                     }

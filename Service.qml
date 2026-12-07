@@ -41,7 +41,8 @@ Item {
 
     var entry = DesktopEntries.heuristicLookup(appId)
     var iconName = entry && entry.icon ? entry.icon : appId
-    cached = { icon: Quickshell.iconPath(iconName, true) }
+    var appName = entry && entry.name ? String(entry.name) : appId
+    cached = { icon: Quickshell.iconPath(iconName, true), name: appName }
     appMetadataCache[appId] = cached
     return cached
   }
@@ -85,17 +86,12 @@ Item {
       }
 
       var appId = String(wayland.appId)
-      var ipc = window.lastIpcObject
-      var floatingValue = ipc ? ipc.floating : window.floating
-      var isFloating = floatingValue === true || floatingValue === 1
-        || floatingValue === "1" || floatingValue === "true"
       var metadata = root.metadataForApp(appId)
       var at = window.lastIpcObject && window.lastIpcObject.at ? window.lastIpcObject.at : [0, 0]
       var app = {
         key: String(window.address || ""),
         appId: appId,
-        workspaceId: workspaceId,
-        floating: isFloating,
+        name: metadata.name,
         icon: metadata.icon,
         title: String(wayland.title || appId),
         screenX: Number(at[0]),
@@ -126,10 +122,14 @@ Item {
       var groupColor = root.workspaceGroupColor(current.id, g)
       var groupWidth = current.apps.length * 30 + Math.max(0, current.apps.length - 1) * 6
       for (var a = 0; a < current.apps.length; a++) {
-        current.apps[a].workspaceGroupStart = a === 0
-        current.apps[a].workspaceGroupWidth = groupWidth
-        current.apps[a].workspaceGroupColor = groupColor
-        result.push(current.apps[a])
+        var app = current.apps[a]
+        app.workspaceGroupStart = a === 0
+        app.workspaceGroupWidth = groupWidth
+        app.workspaceGroupColor = groupColor
+        delete app.hasPosition
+        delete app.screenX
+        delete app.screenY
+        result.push(app)
       }
     }
     return result
@@ -161,7 +161,8 @@ Item {
 
   function openApps() {
     if (barGrayActive) return
-    Quickshell.execDetached(["omarchy-shell", "omarchy-qmenu", "openApps"])
+    Quickshell.execDetached(["sh", "-c",
+      "omarchy-shell zm.recent-app-menu openApps >/dev/null 2>&1 || omarchy-shell omarchy.dock apps >/dev/null 2>&1 || omarchy-shell shell toggle omarchy.menu '{\"menu\":\"root\"}'"])
   }
 
   function closeAppWindow(windowAddress) {
@@ -173,6 +174,27 @@ Item {
         wayland.close()
         return
       }
+    }
+  }
+
+  function moveAppToNextWorkspace(windowAddress) {
+    var windows = Hyprland.toplevels.values
+    var targetAddress = String(windowAddress || "")
+    if (targetAddress.indexOf("0x") !== 0) targetAddress = "0x" + targetAddress
+    for (var i = 0; i < windows.length; i++) {
+      var toplevel = windows[i]
+      var address = String(toplevel.address || "")
+      if (address.indexOf("0x") !== 0) address = "0x" + address
+      if (address !== targetAddress) continue
+      var workspace = toplevel.workspace
+      if (!workspace || Number(workspace.id) < 1) return
+      // Use an explicit destination based on the window's workspace so this
+      // also works when the indicator is showing an app from another workspace.
+      var nextWorkspaceId = Number(workspace.id) + 1
+      var dispatch = "hl.dsp.window.move({ workspace = " + String(nextWorkspaceId)
+        + ", window = 'address:" + address + "' })"
+      Quickshell.execDetached(["hyprctl", "dispatch", dispatch])
+      return
     }
   }
 
