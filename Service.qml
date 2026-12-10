@@ -42,21 +42,23 @@ Item {
     var entry = DesktopEntries.heuristicLookup(appId)
     var iconName = entry && entry.icon ? entry.icon : appId
     var appName = entry && entry.name ? String(entry.name) : appId
-    cached = { icon: Quickshell.iconPath(iconName, true), name: appName }
+    cached = { icon: Quickshell.iconPath(iconName, true) || "", name: appName }
     appMetadataCache[appId] = cached
     return cached
   }
 
   function dominantColorForIcon(icon) {
-    return iconDominantColorCache[icon] || "#9aa0a6"
+    if (!icon) return "#9aa0a6"
+    return iconDominantColorCache[String(icon)] || "#9aa0a6"
   }
 
   function hasDominantColorForIcon(icon) {
-    return iconDominantColorCache[icon] !== undefined
+    return !!icon && iconDominantColorCache[String(icon)] !== undefined
   }
 
   function cacheDominantColor(icon, color) {
-    iconDominantColorCache[icon] = color
+    if (!icon || !color) return
+    iconDominantColorCache[String(icon)] = color
   }
 
   function runningAppsForScreen(screen) {
