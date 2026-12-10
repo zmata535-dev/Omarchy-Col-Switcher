@@ -165,6 +165,22 @@ Item {
       "omarchy-shell zm.recent-app-menu openApps >/dev/null 2>&1 || omarchy-shell omarchy.dock apps >/dev/null 2>&1 || omarchy-shell shell toggle omarchy.menu '{\"menu\":\"root\"}'"])
   }
 
+  function focusNextEmptyWorkspace(screen) {
+    var monitor = Hyprland.monitorFor(screen)
+    if (!monitor || !monitor.name) return
+
+    var maxId = 0
+    var workspaces = Hyprland.workspaces.values || []
+    for (var i = 0; i < workspaces.length; i++) {
+      var id = Number(workspaces[i] && workspaces[i].id)
+      if (Number.isFinite(id) && id > 0) maxId = Math.max(maxId, id)
+    }
+
+    var monitorName = String(monitor.name).replace(/\\/g, "\\\\").replace(/\"/g, "\\\"")
+    Hyprland.dispatch('hl.dsp.focus({ monitor = "' + monitorName + '" })')
+    Hyprland.dispatch('hl.dsp.focus({ workspace = "' + String(maxId + 1) + '" })')
+  }
+
   function closeAppWindow(windowAddress) {
     var windows = Hyprland.toplevels.values
     for (var i = 0; i < windows.length; i++) {

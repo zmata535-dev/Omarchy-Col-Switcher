@@ -26,6 +26,7 @@ Item {
       property bool edgeHovered: false
       property bool indicatorHovered: false
       property bool popupMenuOpen: false
+      property bool appMarkExpanded: false
 
       function updateIndicatorReveal() {
         if (edgeHovered || indicatorHovered || popupMenuOpen) {
@@ -40,7 +41,8 @@ Item {
         var width = 30 // The always-present app-grid launcher.
         for (var i = 0; i < appEntries.length; i++)
           width += appEntries[i].workspaceGap ? Style.space(10) : 30
-        return width + appEntries.length * 6
+        return width + appEntries.length * 6 + 36
+          + (appEntries.length > 0 ? Style.space(10) : 0)
       }
 
       function refreshAppEntries() {
@@ -152,7 +154,7 @@ Item {
           id: appEdgeHotArea
           width: screenScope.indicatorWidth() + 72
           anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom }
-          height: 5
+          height: screenScope.appMarkExpanded ? 30 : 3
           HoverHandler {
             id: appEdgeHover
             onHoveredChanged: {
@@ -248,12 +250,15 @@ Item {
               width: workspaceGap ? Style.space(10) : 30
               height: 38
 
+              onExpandedChanged: screenScope.appMarkExpanded = expanded
+
               onMenuOpenChanged: {
                 screenScope.popupMenuOpen = menuOpen
                 screenScope.updateIndicatorReveal()
               }
 
               Component.onDestruction: {
+                if (expanded) screenScope.appMarkExpanded = false
                 if (menuOpen) {
                   screenScope.popupMenuOpen = false
                   screenScope.updateIndicatorReveal()
@@ -265,7 +270,7 @@ Item {
                 z: 1
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
-                anchors.bottomMargin: 5
+                anchors.bottomMargin: 9
                 width: 28
                 height: 28
                 source: appMark.modelData.icon
@@ -490,6 +495,65 @@ Item {
               }
             }
               }
+
+            Item {
+              visible: screenScope.appEntries.length > 0
+              width: visible ? Style.space(10) : 0
+              height: 1
+            }
+
+            Item {
+              id: nextWorkspaceMark
+              width: 30
+              height: 38
+              property bool expanded: nextWorkspaceHover.hovered
+
+              Rectangle {
+                parent: appEdgeIndicator.contentItem
+                x: appIndicatorLoader.x + appIndicatorRow.x + nextWorkspaceMark.x
+                y: appIndicatorLoader.y + appIndicatorRow.y + appIndicatorRow.height - 1
+                width: nextWorkspaceMark.width
+                height: 1
+                color: Commons.Color.accent
+              }
+
+              Rectangle {
+                z: 0
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 8
+                width: nextWorkspaceMark.expanded ? 30 : 18
+                height: nextWorkspaceMark.expanded ? 30 : 3
+                radius: nextWorkspaceMark.expanded ? 6 : 1.5
+                color: nextWorkspaceMark.expanded ? "#101114" : Commons.Color.accent
+                opacity: 0.95
+                Behavior on width { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+                Behavior on height { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+                Behavior on radius { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+              }
+
+              HoverHandler {
+                id: nextWorkspaceHover
+                cursorShape: Qt.PointingHandCursor
+              }
+
+              Text {
+                anchors.centerIn: parent
+                anchors.verticalCenterOffset: -4
+                textFormat: Text.PlainText
+                text: "+"
+                color: Commons.Color.bar.text
+                font.family: Style.font.family
+                font.pixelSize: Style.font.heading
+                opacity: nextWorkspaceMark.expanded ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+              }
+
+              TapHandler {
+                acceptedButtons: Qt.LeftButton
+                onTapped: root.service.focusNextEmptyWorkspace(screenScope.modelData)
+              }
+            }
             }
           }
         }
